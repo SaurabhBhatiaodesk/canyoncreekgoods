@@ -92,7 +92,7 @@
       "name": "CCG Announcement Marquee",
       "settings": {
         "background_color": "#f8f5ee",
-        "text_color": "#ff0000",
+        "text_color": "#B40D0D",
         "dot_color": "#b98a52",
         "speed": 40
       }
