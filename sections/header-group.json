@@ -62,7 +62,7 @@
         "item_xRi8EA": {
           "type": "item",
           "settings": {
-            "text": "Ready to Ship for the holidays"
+            "text": "Holiday gifting sale - on now!"
           }
         },
         "item_KyB7me": {
@@ -92,7 +92,7 @@
       "name": "CCG Announcement Marquee",
       "settings": {
         "background_color": "#f8f5ee",
-        "text_color": "#B40D0D",
+        "text_color": "#b40d0d",
         "dot_color": "#075816",
         "speed": 40
       }
