@@ -1,6 +1,149 @@
+{% doc %}
+  @prompt
+    Create a gift-wrapping add-on block for the cart that matches the existing theme. Display an unchecked checkbox labelled 'Add gift wrap + handwritten card — $5 per order'. Connect it to the existing product 'Gift Wrap + Handwritten Card', product ID gid://shopify/Product/16365918912678 and variant ID 59318937026726. Selecting it must add exactly one of that variant to the cart, and deselecting must remove it, updating cart totals without duplicates. Read the price from the product rather than hardcoding it. Include a labelled optional 'Card message' text area and 'From' field, saving both as cart attributes that carry through to the order. Restore selection and messages on reload. Make labels and the product selection editable. Handle cart errors accessibly and ensure this works on mobile and desktop. Do not create another gift-wrap product or merely display a checkbox without connecting it to the cart. Explain any cart drawer or accelerated-checkout limitations.
+{% enddoc %}
+{% assign ai_gen_id = block.id | replace: '_', '' | downcase %}
+{% assign gift_product = block.settings.gift_product %}
+{% assign gift_variant_id = block.settings.variant_id | strip %}
+{% assign gift_price = gift_product.price %}
+{% if gift_product == blank %}{% assign gift_price = 500 %}{% endif %}
+
+{% style %}
+  .ai-gift-wrap-{{ ai_gen_id }} {
+    display: block;
+    width: {{ block.settings.desktop_width_percent }}%;
+    max-width: 100%;
+    padding: 18px;
+    color: #1f1b16;
+    background: #f6f3ed;
+    border: 1px solid #d8d0c3;
+    border-radius: 8px;
+    font-family: inherit;
+    box-sizing: border-box;
+  }
+  .ai-gift-wrap-{{ ai_gen_id }} *, .ai-gift-wrap-{{ ai_gen_id }} *::before, .ai-gift-wrap-{{ ai_gen_id }} *::after { box-sizing: border-box; }
+  .ai-gift-wrap-{{ ai_gen_id }}__choice { display: flex; align-items: flex-start; gap: 11px; cursor: pointer; font-weight: 600; line-height: 1.45; }
+  .ai-gift-wrap-{{ ai_gen_id }}__checkbox { width: 20px; height: 20px; flex: 0 0 20px; margin: 1px 0 0; accent-color: #49351f; }
+  .ai-gift-wrap-{{ ai_gen_id }}__fields { display: grid; gap: 12px; margin: 15px 0 0 31px; }
+  .ai-gift-wrap-{{ ai_gen_id }}__field { display: grid; gap: 5px; }
+  .ai-gift-wrap-{{ ai_gen_id }}__field label { font-size: 14px; font-weight: 600; }
+  .ai-gift-wrap-{{ ai_gen_id }}__field input, .ai-gift-wrap-{{ ai_gen_id }}__field textarea { width: 100%; min-height: 44px; padding: 10px 12px; color: #1f1b16; background: #fff; border: 1px solid #6b6257; border-radius: 4px; font: inherit; }
+  .ai-gift-wrap-{{ ai_gen_id }}__field textarea { min-height: 84px; resize: vertical; }
+  .ai-gift-wrap-{{ ai_gen_id }}__status { margin: 12px 0 0 31px; font-size: 14px; }
+  .ai-gift-wrap-{{ ai_gen_id }}__status:empty { display: none; }
+  .ai-gift-wrap-{{ ai_gen_id }}__choice:focus-within, .ai-gift-wrap-{{ ai_gen_id }}__field input:focus-visible, .ai-gift-wrap-{{ ai_gen_id }}__field textarea:focus-visible { outline: 2px solid #49351f; outline-offset: 3px; }
+  @media (max-width: 749px) { .ai-gift-wrap-{{ ai_gen_id }} { width: 100%; padding: 15px; } }
+{% endstyle %}
+
+<gift-wrap-{{ ai_gen_id }} class="ai-gift-wrap-{{ ai_gen_id }}" data-variant-id="{{ gift_variant_id | escape }}" data-attribute-message="{{ block.settings.message_attribute | escape }}" data-attribute-from="{{ block.settings.from_attribute | escape }}" {{ block.shopify_attributes }}>
+  <label class="ai-gift-wrap-{{ ai_gen_id }}__choice" for="gift-wrap-toggle-{{ ai_gen_id }}">
+    <input class="ai-gift-wrap-{{ ai_gen_id }}__checkbox" id="gift-wrap-toggle-{{ ai_gen_id }}" type="checkbox" aria-describedby="gift-wrap-status-{{ ai_gen_id }}">
+    <span>{{ block.settings.checkbox_label | escape }}{% if gift_product != blank %} — {{ gift_price | money }}{% endif %}</span>
+  </label>
+  <div class="ai-gift-wrap-{{ ai_gen_id }}__fields">
+    <div class="ai-gift-wrap-{{ ai_gen_id }}__field"><label for="gift-wrap-message-{{ ai_gen_id }}">{{ block.settings.message_label | escape }} <span>(optional)</span></label><textarea id="gift-wrap-message-{{ ai_gen_id }}" maxlength="250" autocomplete="off"></textarea></div>
+    <div class="ai-gift-wrap-{{ ai_gen_id }}__field"><label for="gift-wrap-from-{{ ai_gen_id }}">{{ block.settings.from_label | escape }}</label><input id="gift-wrap-from-{{ ai_gen_id }}" type="text" maxlength="100" autocomplete="off"></div>
+  </div>
+  <p class="ai-gift-wrap-{{ ai_gen_id }}__status" id="gift-wrap-status-{{ ai_gen_id }}" role="status" aria-live="polite" aria-atomic="true"></p>
+</gift-wrap-{{ ai_gen_id }}>
+
+<script>
+  (() => {
+    const tag = 'gift-wrap-{{ ai_gen_id }}';
+    if (customElements.get(tag)) return;
+    class GiftWrap{{ ai_gen_id }} extends HTMLElement {
+      connectedCallback() {
+        if (this.initialized) return;
+        this.initialized = true;
+        this.checkbox = this.querySelector('input[type="checkbox"]');
+        this.message = this.querySelector('textarea');
+        this.from = this.querySelector('input[type="text"]');
+        this.status = this.querySelector('[role="status"]');
+        this.variantId = String(this.dataset.variantId);
+        this.messageKey = this.dataset.attributeMessage;
+        this.fromKey = this.dataset.attributeFrom;
+        this.busy = false;
+        this.sync();
+        this.checkbox.addEventListener('change', () => this.toggleGift());
+        this.message.addEventListener('change', () => this.saveAttributes());
+        this.from.addEventListener('change', () => this.saveAttributes());
+      }
+      async request(url, options = {}) {
+        const response = await fetch(`${window.Shopify.routes.root}${url}`, { ...options, headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(options.headers || {}) } });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.description || data.message || 'Cart update failed. Please try again.');
+        return data;
+      }
+      async sync() {
+        try {
+          const cart = await this.request('cart.js', { headers: { Accept: 'application/json' } });
+          const item = cart.items.find(line => String(line.variant_id) === this.variantId);
+          this.checkbox.checked = Boolean(item);
+          this.message.value = cart.attributes?.[this.messageKey] || '';
+          this.from.value = cart.attributes?.[this.fromKey] || '';
+        } catch (error) { this.showError(error); }
+      }
+      async toggleGift() {
+        if (this.busy) return;
+        this.busy = true;
+        this.checkbox.disabled = true;
+        this.status.textContent = '';
+        const requested = this.checkbox.checked;
+        try {
+          const cart = await this.request('cart.js', { headers: { Accept: 'application/json' } });
+          const lines = cart.items.filter(line => String(line.variant_id) === this.variantId);
+          if (requested && !lines.length) {
+            if (!this.variantId) throw new Error('Set the gift-wrap variant ID in the block settings.');
+            await this.request('cart/add.js', { method: 'POST', body: JSON.stringify({ items: [{ id: Number(this.variantId), quantity: 1 }] }) });
+          } else if (!requested && lines.length) {
+            for (const line of lines) await this.request('cart/change.js', { method: 'POST', body: JSON.stringify({ id: line.key, quantity: 0 }) });
+          }
+          if (!requested) await this.request('cart/update.js', { method: 'POST', body: JSON.stringify({ attributes: { [this.messageKey]: '', [this.fromKey]: '' } }) });
+          await this.refreshCart();
+        } catch (error) {
+          this.checkbox.checked = !requested;
+          this.showError(error);
+        } finally { this.busy = false; this.checkbox.disabled = false; }
+      }
+      async saveAttributes() {
+        if (!this.checkbox.checked) return;
+        try {
+          await this.request('cart/update.js', { method: 'POST', body: JSON.stringify({ attributes: { [this.messageKey]: this.message.value, [this.fromKey]: this.from.value } }) });
+        } catch (error) { this.showError(error); }
+      }
+      async refreshCart() {
+        document.dispatchEvent(new CustomEvent('cart:refresh', { bubbles: true }));
+        document.dispatchEvent(new CustomEvent('cart:update', { bubbles: true }));
+        const cart = await this.request('cart.js', { headers: { Accept: 'application/json' } });
+        this.checkbox.checked = cart.items.some(line => String(line.variant_id) === this.variantId);
+        this.status.textContent = '';
+      }
+      showError(error) {
+        this.status.setAttribute('role', 'alert');
+        this.status.textContent = error.message || 'Cart update failed. Please try again.';
+      }
+    }
+    customElements.define(tag, GiftWrap{{ ai_gen_id }});
+  })();
+</script>
+
 {% schema %}
- {
-   "name": "AI_Block",
-   "tag": "shopify-ai-generated-block"
- }
+{
+  "name": "Gift wrap add-on",
+  "tag": null,
+  "class": "gift-wrap-addon",
+  "settings": [
+    { "type": "range", "id": "desktop_width_percent", "label": "Desktop width", "min": 50, "max": 100, "step": 5, "unit": "%", "default": 100 },
+    { "type": "header", "content": "Gift wrap product" },
+    { "type": "product", "id": "gift_product", "label": "Gift wrap product" },
+    { "type": "text", "id": "variant_id", "label": "Gift wrap variant ID", "default": "59318937026726" },
+    { "type": "text", "id": "checkbox_label", "label": "Checkbox label", "default": "Add gift wrap + handwritten card" },
+    { "type": "header", "content": "Card details" },
+    { "type": "text", "id": "message_label", "label": "Message label", "default": "Card message" },
+    { "type": "text", "id": "from_label", "label": "From label", "default": "From" },
+    { "type": "text", "id": "message_attribute", "label": "Message cart attribute", "default": "Gift wrap card message" },
+    { "type": "text", "id": "from_attribute", "label": "From cart attribute", "default": "Gift wrap from" }
+  ],
+  "presets": [{ "name": "Gift wrap add-on" }]
+}
 {% endschema %}
